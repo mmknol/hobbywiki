@@ -1,4 +1,29 @@
 {% extends "base.html" %}
 {% block extrahead %}
   {% if config.extra.noindex %}<meta name="robots" content="noindex, nofollow">{% endif %}
+  <style>
+    /* Mappen met een index.md (bv. DG-1000): links alleen de map tonen,
+       de pagina's erin staan als tabbladen boven de inhoud. */
+    .md-nav--primary .md-nav__container ~ .md-nav,
+    .md-nav--primary .md-nav__container > label { display: none; }
+    .sectie-tabs { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0 0 1.5rem;
+      border-bottom: .1rem solid var(--md-default-fg-color--lightest); }
+    .sectie-tabs a { padding: .5rem .9rem; margin-bottom: -.1rem; font-size: .75rem; font-weight: 700;
+      color: var(--md-default-fg-color--light); border-bottom: .1rem solid transparent; }
+    .sectie-tabs a:hover { color: var(--md-accent-fg-color); }
+    .sectie-tabs a.actief { color: var(--md-typeset-a-color); border-bottom-color: var(--md-typeset-a-color); }
+  </style>
+{% endblock %}
+{% block content %}
+  {% set sectie = page.parent %}
+  {% if sectie and sectie.children and sectie.children[0].is_page and sectie.children[0].is_index %}
+    <nav class="sectie-tabs" aria-label="{{ sectie.title }}">
+      {% for item in sectie.children if item.is_page %}
+        <a href="{{ item.url | url }}" {% if item == page %}class="actief" aria-current="page"{% endif %}>
+          {{- "Overzicht" if item.is_index else item.title -}}
+        </a>
+      {% endfor %}
+    </nav>
+  {% endif %}
+  {{ super() }}
 {% endblock %}
