@@ -19,6 +19,7 @@ Instellingen (in GitHub → Settings → Secrets and variables → Actions):
 import hashlib
 import json
 import os
+import posixpath
 import re
 import sys
 import unicodedata
@@ -115,8 +116,45 @@ def maak_slug(tekst):
     return s if s and s != "index" else standaard_slug()
 
 
+def maak_pad(tag):
+    """'Documentatie/F-14_Tomcat' -> 'documentatie/f-14-tomcat'"""
+    delen = []
+    for deel in tag.split("/"):
+        s = _ascii_slug(deel)
+        if not s:
+            continue
+        if s == "index":
+            s = "overzicht"
+        delen.append(s)
+    if not delen:
+        return standaard_slug()
+    if delen[0] == "afbeeldingen":
+        delen[0] = "afbeeldingen-pagina"
+    return "/".join(delen)
+
+
+def alle_paginas():
+    """Alle pagina's als pad zonder .md, bv. ['algemeen', 'documentatie/f-14']"""
+    uit = []
+    for map_, submappen, bestanden in os.walk(DOCS):
+        submappen[:] = sorted(m for m in submappen if m != "afbeeldingen" and not m.startswith("."))
+        rel = os.path.relpath(map_, DOCS).replace(os.sep, "/")
+        for b in sorted(bestanden):
+            if b.endswith(".md") and b != "index.md":
+                uit.append(b[:-3] if rel == "." else f"{rel}/{b[:-3]}")
+    return uit
+
+
+def zoek_pagina(naam):
+    """Bestaande pagina met deze naam, in welke map dan ook (of None)."""
+    for pad in alle_paginas():
+        if pad.rsplit("/", 1)[-1] == naam:
+            return pad
+    return None
+
+
 def maak_titel(tag):
-    t = re.sub(r"[_\-]+", " ", tag).strip(" :;,.!?")
+    t = re.sub(r"_+", " ", tag.rstrip("/").rsplit("/", 1)[-1]).strip(" :;,.!?")
     return (t[:1].upper() + t[1:]) if t else STANDAARD_PAGINA
 
 
@@ -257,6 +295,7 @@ Zo voeg je iets toe:
 • Foto's: stuur een foto, eventueel met #onderwerp in het bijschrift
 • Alleen #onderwerp sturen = naar die pagina wisselen
 • Meerdere woorden: #3d_printen
+• In een map/kopje: #documentatie/f14 (daarna is #f14 genoeg)
 
 Opdrachten:
 /pagina – op welke pagina je nu schrijft
@@ -326,12 +365,14 @@ def verwerk(status, update):
         antwoord(msg, f"Je schrijft nu op: {titel}\n{pagina_url(slug)}")
         return False
     if commando == "/paginas":
-        namen = sorted(n[:-3] for n in (os.listdir(DOCS) if os.path.isdir(DOCS) else [])
-                       if n.endswith(".md") and n != "index.md")
+        namen = alle_paginas()
         if not namen:
             antwoord(msg, "Er zijn nog geen pagina's. Begin met bijvoorbeeld: #modelbouw Eerste notitie")
         else:
-            antwoord(msg, "📚 Pagina's:\n" + "\n".join(f"• {pagina_titel(n)} – {pagina_url(n)}" for n in namen))
+            def label(n):
+                mappen = [maak_titel(m) for m in n.split("/")[:-1]]
+                return " › ".join(mappen + [pagina_titel(n)])
+            antwoord(msg, "📚 Pagina's:\n" + "\n".join(f"• {label(n)} – {pagina_url(n)}" for n in namen))
         return False
     if commando == "/ongedaan":
         laatste = status["laatste"].pop(sleutel(gebruiker), None)
@@ -369,7 +410,11 @@ def verwerk(status, update):
         return False
 
     if tag:
-        slug, titel = maak_slug(tag), maak_titel(tag)
+        if "/" in tag:
+            slug = maak_pad(tag)
+        else:
+            slug = zoek_pagina(maak_slug(tag)) or maak_slug(tag)
+        titel = pagina_titel(slug) if os.path.exists(os.path.join(DOCS, f"{slug}.md")) else maak_titel(tag)
         status["onderwerp"][sleutel(gebruiker)] = {"slug": slug, "titel": titel}
     else:
         slug, titel = huidige_pagina(status, gebruiker)
@@ -384,8 +429,9 @@ def verwerk(status, update):
         data, ext = tg_download(foto_id)
         if ext not in (".jpg", ".jpeg", ".png", ".gif", ".webp"):
             ext = ".jpg"
-        afbeelding_rel = f"afbeeldingen/{slug}/{wanneer:%Y%m%d-%H%M%S}-{msg['message_id']}{ext}"
-        afbeelding_repo = f"docs/{afbeelding_rel}"
+        in_docs = f"afbeeldingen/{slug}/{wanneer:%Y%m%d-%H%M%S}-{msg['message_id']}{ext}"
+        afbeelding_rel = posixpath.relpath(in_docs, posixpath.dirname(slug) or ".")
+        afbeelding_repo = f"docs/{in_docs}"
         os.makedirs(os.path.dirname(os.path.join(ROOT, afbeelding_repo)), exist_ok=True)
         with open(os.path.join(ROOT, afbeelding_repo), "wb") as f:
             f.write(data)
