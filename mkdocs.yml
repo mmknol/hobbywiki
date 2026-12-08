@@ -27,6 +27,9 @@ theme:
         icon: material/weather-sunny
         name: Lichte modus
 
+hooks:
+  - overrides/hooks.py
+
 markdown_extensions:
   - nl2br
   - tables
