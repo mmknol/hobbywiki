@@ -1,10 +1,16 @@
 {
- "offset": 308558069,
+ "offset": 308558070,
  "onderwerp": {
   "7531d3d6bd88e792": {
-   "slug": "dg-1000",
-   "titel": "DG-1000"
+   "slug": "documentatie",
+   "titel": "Documentatie"
   }
  },
- "laatste": {}
+ "laatste": {
+  "7531d3d6bd88e792": {
+   "pad": "docs/documentatie.md",
+   "blok": "\n\n---\n\n**Michel** · 8 dec 2026, 10:54\n\nDG1000\n",
+   "afbeelding": null
+  }
+ }
 }
