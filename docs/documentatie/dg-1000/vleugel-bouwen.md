@@ -1,8 +1,8 @@
-# Vleugel bouwen
+# Vleugel
 
 Werkwijze voor het bouwen van de DG-1000-vleugel. Deze pagina is een opzet: vul de secties aan met materialen, stappen en ervaringen.
 
-Zie ook: [Romp bouwen](romp-bouwen.md)
+Zie ook: [Romp](romp-bouwen.md)
 
 ---
 

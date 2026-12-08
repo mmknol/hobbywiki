@@ -1,8 +1,8 @@
-# Romp bouwen
+# Romp
 
 Werkwijze voor het lamineren van de DG-1000-romp in een gesloten tweedelige mal. 
 
-Zie ook: [Vleugel bouwen](vleugel-bouwen.md)
+Zie ook: [Vleugel](vleugel-bouwen.md)
 
 ---
 
