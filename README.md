@@ -82,12 +82,14 @@ Je kunt dit vastpinnen. `/help` in de groep laat het ook zien.
 | `#modelbouw Nieuwe lijm werkt goed` | Komt op de pagina **Modelbouw** (wordt zo nodig aangemaakt) |
 | `Ook goed bij lage temperatuur` | Zonder # → op de pagina die jij het laatst gebruikte |
 | Foto (bijschrift mag, bv. `#modelbouw Resultaat`) | Foto komt op de pagina |
+| `.md`- of `.txt`-bestand met bijschrift `#documentatie/dg-1000-romp` | Nieuwe pagina: het bestand wordt de hele pagina, de `# kop` bovenaan wordt de titel. Bestaande pagina: het komt eronder, met de koppen één niveau omlaag |
 | `#3d_printen` | Wisselen naar pagina **3d printen**, zonder iets toe te voegen |
 | `/ongedaan` | Jouw laatste toevoeging weghalen |
 | `/paginas` | Lijst van alle pagina's |
 | `/link` | Adres van de wiki |
 
 Tips:
+- Lange, uitgewerkte teksten (meer dan 4096 tekens, met tabellen) stuur je het best als `.md`-bestand. Een geplakt bericht knipt Telegram anders in stukken. Andere bestanden, zoals een pdf, weigert de bot.
 - Je kunt meerdere foto's tegelijk sturen, met `#onderwerp` in het bijschrift.
 - Begin een regel met `## ` voor een tussenkopje, en gebruik `**vet**` of `- ` voor een opsomming.
 - Grotere aanpassingen (tekst herschrijven, pagina verwijderen): open het bestand in `docs/` op github.com en klik op het potloodje. De site wordt daarna vanzelf opnieuw gebouwd.
