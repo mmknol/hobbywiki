@@ -184,6 +184,54 @@ def maak_blok(naam, wanneer, tekst, afbeelding=None):
     return "".join(delen)
 
 
+TEKST_EXTENSIES = (".md", ".markdown", ".txt")
+MAX_BESTAND = 1024 * 1024  # 1 MB tekst is ruim genoeg voor een wikipagina
+
+
+def is_tekstbestand(document):
+    naam = (document.get("file_name") or "").lower()
+    return naam.endswith(TEKST_EXTENSIES)
+
+
+def decodeer(data):
+    """Bytes -> tekst. Eerst UTF-8 (met of zonder BOM), anders Windows-1252
+    (zo slaat Kladblok/Word op een Nederlandse Windows-laptop vaak op)."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        tekst = data.decode("utf-16")
+    else:
+        try:
+            tekst = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            tekst = data.decode("cp1252", "replace")
+    return tekst.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+
+
+KOP = re.compile(r"^(#{1,6})(\s)")
+CODEBLOK = re.compile(r"^\s*(```|~~~)")
+
+
+def koppen_omlaag(tekst):
+    """'# Kop' -> '## Kop' enz. (maximaal ######). Code-blokken blijven ongemoeid."""
+    uit, in_code = [], False
+    for regel in tekst.split("\n"):
+        if CODEBLOK.match(regel):
+            in_code = not in_code
+        elif not in_code:
+            m = KOP.match(regel)
+            if m and len(m.group(1)) < 6:
+                regel = "#" + regel
+        uit.append(regel)
+    return "\n".join(uit)
+
+
+def eerste_kop(tekst):
+    """Titel uit een '# Kop' op de eerste regel, plus de rest van de tekst."""
+    eerste, _, rest = tekst.partition("\n")
+    if eerste.startswith("# "):
+        return eerste[2:].strip(), rest.strip("\n")
+    return None, tekst
+
+
 def sleutel(gebruiker):
     """Telegram-ID niet leesbaar opslaan in de (openbare) repository."""
     return hashlib.sha256(f"hobbywiki-{gebruiker}".encode()).hexdigest()[:16]
@@ -296,6 +344,8 @@ Zo voeg je iets toe:
    Voorbeeld: #modelbouw Nieuwe lijm werkt goed op hout
 • Zonder # → op de pagina die jij het laatst gebruikte
 • Foto's: stuur een foto, eventueel met #onderwerp in het bijschrift
+• Uitgewerkte tekst: stuur een .md- of .txt-bestand, met #onderwerp als bijschrift.
+   Nieuwe pagina → het bestand wordt de pagina. Bestaande pagina → het komt eronder.
 • Alleen #onderwerp sturen = naar die pagina wisselen
 • Meerdere woorden: #3d_printen
 • In een map/kopje: #documentatie #f14 (of #documentatie/f14), daarna is #f14 genoeg
@@ -385,7 +435,16 @@ def verwerk(status, update):
             antwoord(msg, "Ik kon je laatste toevoeging niet (meer) vinden.")
             return False
         i = oud.rfind(laatste["blok"])
-        schrijf_tekst(pad, oud[:i] + oud[i + len(laatste["blok"]):])
+        rest = oud[:i] + oud[i + len(laatste["blok"]):]
+        if laatste.get("nieuwe_pagina"):
+            if rest.strip():
+                # Na het bestand is er nog iets toegevoegd: dat blijft staan.
+                titel = laatste.get("titel") or pagina_titel(laatste["pad"][5:-3])
+                schrijf_tekst(pad, f"# {titel}\n" + rest)
+            else:
+                os.remove(pad)
+        else:
+            schrijf_tekst(pad, rest)
         if laatste.get("afbeelding"):
             try:
                 os.remove(os.path.join(ROOT, laatste["afbeelding"]))
@@ -401,15 +460,25 @@ def verwerk(status, update):
     ruwe_tekst = msg.get("text") or msg.get("caption") or ""
     tag, inhoud = splits_hashtag(ruwe_tekst)
 
-    foto_id = None
+    foto_id = bestand = None
+    document = msg.get("document") or {}
     if msg.get("photo"):
         foto_id = max(msg["photo"], key=lambda p: p.get("file_size", 0) or p.get("width", 0))["file_id"]
-    elif (msg.get("document") or {}).get("mime_type", "").startswith("image/"):
-        foto_id = msg["document"]["file_id"]
+    elif (document.get("mime_type") or "").startswith("image/"):
+        foto_id = document["file_id"]
+    elif document:
+        if not is_tekstbestand(document):
+            antwoord(msg, "📎 Dit soort bestand kan ik niet opslaan. Stuur een .md- of .txt-bestand, "
+                          "een foto of gewone tekst.")
+            return False
+        if (document.get("file_size") or 0) > MAX_BESTAND:
+            antwoord(msg, "📎 Dit bestand is te groot (maximaal 1 MB).")
+            return False
+        bestand = document
 
-    if not ruwe_tekst and not foto_id:
+    if not ruwe_tekst and not foto_id and not bestand:
         if privé:
-            antwoord(msg, "Ik kan alleen tekst en foto's opslaan.")
+            antwoord(msg, "Ik kan alleen tekst, foto's en .md/.txt-bestanden opslaan.")
         return False
 
     if tag:
@@ -422,7 +491,7 @@ def verwerk(status, update):
     else:
         slug, titel = huidige_pagina(status, gebruiker)
 
-    if tag and not inhoud and not foto_id:
+    if tag and not inhoud and not foto_id and not bestand:
         antwoord(msg, f"📄 Je volgende berichten gaan naar: {titel}")
         return False
 
@@ -440,16 +509,49 @@ def verwerk(status, update):
             f.write(data)
 
     afzender = (msg.get("from") or {}).get("first_name") or "Iemand"
-    blok = maak_blok(afzender, datum_tekst(wanneer), inhoud, afbeelding_rel)
     pad_repo = f"docs/{slug}.md"
     pad = os.path.join(ROOT, pad_repo)
     oud = lees_tekst(pad)
+
+    if bestand:
+        data, _ = tg_download(bestand["file_id"])
+        if len(data) > MAX_BESTAND:
+            antwoord(msg, "📎 Dit bestand is te groot (maximaal 1 MB).")
+            return False
+        bestandstekst = decodeer(data)
+        if not bestandstekst.strip():
+            antwoord(msg, "📎 Dit bestand is leeg, er is niets opgeslagen.")
+            return False
+        if oud is None:
+            # Nieuwe pagina: het bestand wordt de hele pagina.
+            kop, romp = eerste_kop(bestandstekst)
+            if kop:
+                titel = kop
+                status["onderwerp"][sleutel(gebruiker)] = {"slug": slug, "titel": titel}
+            delen = [f"# {titel}\n"]
+            if inhoud:
+                delen.append(f"\n{inhoud}\n")
+            if romp.strip():
+                delen.append(f"\n{romp}\n")
+            delen.append(f"\n---\n\n*Toegevoegd door {escape_naam(afzender)} · {datum_tekst(wanneer)}*\n")
+            blok = "".join(delen)
+            schrijf_tekst(pad, blok)
+            status["laatste"][sleutel(gebruiker)] = {"pad": pad_repo, "blok": blok, "afbeelding": None,
+                                                    "nieuwe_pagina": True, "titel": titel}
+            log(f"Nieuwe pagina uit bestand: {afzender} → {pad_repo}")
+            bevestig(msg, f"✅ Pagina '{titel}' gemaakt. Staat over een paar minuten online:\n{pagina_url(slug)}")
+            return True
+        # Bestaande pagina: eronder zetten, koppen één niveau omlaag.
+        inhoud = "\n\n".join(d for d in (inhoud, koppen_omlaag(bestandstekst)) if d)
+
+    blok = maak_blok(afzender, datum_tekst(wanneer), inhoud, afbeelding_rel)
     if oud is None:
         oud = f"# {titel}\n"
     schrijf_tekst(pad, oud.rstrip("\n") + "\n" + blok)
 
     status["laatste"][sleutel(gebruiker)] = {"pad": pad_repo, "blok": blok, "afbeelding": afbeelding_repo}
-    log(f"Opgeslagen: {afzender} → {pad_repo}" + (" (met foto)" if foto_id else ""))
+    log(f"Opgeslagen: {afzender} → {pad_repo}" + (" (met foto)" if foto_id else "")
+        + (" (uit bestand)" if bestand else ""))
     bevestig(msg, f"✅ Opgeslagen op '{titel}'. Staat over een paar minuten online:\n{pagina_url(slug)}")
     return True
 
