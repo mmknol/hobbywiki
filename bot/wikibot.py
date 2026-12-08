@@ -158,14 +158,17 @@ def maak_titel(tag):
     return (t[:1].upper() + t[1:]) if t else STANDAARD_PAGINA
 
 
-HASHTAG = re.compile(r"^\s*#([^\s#]+)\s*(.*)$", re.DOTALL)
+HASHTAGS = re.compile(r"^\s*((?:#[^\s#]+\s+)*#[^\s#]+)\s*(.*)$", re.DOTALL)
 
 
 def splits_hashtag(tekst):
-    m = HASHTAG.match(tekst or "")
+    """'#modelbouw Tip' -> ('modelbouw', 'Tip')
+    '#documentatie #DG-1000 Tekst' of '#documentatie/DG-1000 Tekst' -> ('documentatie/DG-1000', 'Tekst')"""
+    m = HASHTAGS.match(tekst or "")
     if not m:
         return None, (tekst or "").strip()
-    return m.group(1), m.group(2).strip()
+    tags = [t.lstrip("#") for t in m.group(1).split()]
+    return "/".join(tags), m.group(2).strip()
 
 
 def escape_naam(naam):
@@ -295,7 +298,7 @@ Zo voeg je iets toe:
 • Foto's: stuur een foto, eventueel met #onderwerp in het bijschrift
 • Alleen #onderwerp sturen = naar die pagina wisselen
 • Meerdere woorden: #3d_printen
-• In een map/kopje: #documentatie/f14 (daarna is #f14 genoeg)
+• In een map/kopje: #documentatie #f14 (of #documentatie/f14), daarna is #f14 genoeg
 
 Opdrachten:
 /pagina – op welke pagina je nu schrijft
