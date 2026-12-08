@@ -1,5 +1,10 @@
 {
- "offset": 308558065,
- "onderwerp": {},
+ "offset": 308558069,
+ "onderwerp": {
+  "7531d3d6bd88e792": {
+   "slug": "dg-1000",
+   "titel": "DG-1000"
+  }
+ },
  "laatste": {}
 }
