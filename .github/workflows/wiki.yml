@@ -74,6 +74,9 @@ jobs:
   publiceren:
     name: Website publiceren
     needs: bouwen
+    # always(): anders slaat GitHub deze stap over zodra "berichten" is overgeslagen
+    # (bij een push), en wordt de gebouwde site nooit gepubliceerd.
+    if: always() && needs.bouwen.result == 'success'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
