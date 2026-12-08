@@ -38,4 +38,4 @@ markdown_extensions:
 
 extra:
   # Zet op true om zoekmachines (Google e.d.) te vragen de wiki niet op te nemen.
-  noindex: false
+  noindex: true
