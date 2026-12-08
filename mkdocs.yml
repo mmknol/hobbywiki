@@ -1,0 +1,41 @@
+# Naam bovenaan de website: pas gerust aan.
+site_name: Hobbywiki
+
+theme:
+  name: material
+  language: nl
+  custom_dir: overrides
+  features:
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      toggle:
+        icon: material/weather-night
+        name: Donkere modus
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      toggle:
+        icon: material/weather-sunny
+        name: Lichte modus
+
+markdown_extensions:
+  - nl2br
+  - tables
+  - admonition
+  - attr_list
+  - md_in_html
+  - toc:
+      permalink: true
+  - pymdownx.magiclink
+  - pymdownx.tasklist:
+      custom_checkbox: true
+
+extra:
+  # Zet op true om zoekmachines (Google e.d.) te vragen de wiki niet op te nemen.
+  noindex: false

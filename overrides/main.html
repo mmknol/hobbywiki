@@ -1,0 +1,4 @@
+{% extends "base.html" %}
+{% block extrahead %}
+  {% if config.extra.noindex %}<meta name="robots" content="noindex, nofollow">{% endif %}
+{% endblock %}

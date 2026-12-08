@@ -1,0 +1,453 @@
+#!/usr/bin/env python3
+"""
+Hobbywiki-bot (GitHub Actions-versie)
+=====================================
+Draait elke paar minuten in GitHub Actions. Haalt nieuwe Telegram-berichten op,
+zet ze als Markdown in docs/, en stopt dan weer. De workflow slaat de wijzigingen
+op en publiceert de website.
+
+- Alleen standaardbibliotheek van Python: niets te installeren.
+- Geheugen (waar de bot gebleven was, laatst gebruikte pagina) staat in bot/status.json.
+
+Instellingen (in GitHub → Settings → Secrets and variables → Actions):
+  Secret   TELEGRAM_TOKEN          token van @BotFather
+  Variable TOEGESTANE_CHATS        groep-ID('s), bv. -100123456789
+  Variable TOEGESTANE_GEBRUIKERS   persoonlijke ID('s), optioneel
+  Variable STANDAARD_PAGINA        optioneel, standaard "Algemeen"
+"""
+
+import hashlib
+import json
+import os
+import re
+import sys
+import unicodedata
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+
+# --------------------------------------------------------------------------
+# Instellingen
+# --------------------------------------------------------------------------
+
+def _lijst(waarde):
+    uit = set()
+    for deel in re.split(r"[,\s;]+", waarde or ""):
+        if deel.strip():
+            try:
+                uit.add(int(deel))
+            except ValueError:
+                print(f"Let op: '{deel}' is geen geldig Telegram-ID.", flush=True)
+    return uit
+
+
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
+TOEGESTANE_GEBRUIKERS = _lijst(os.environ.get("TOEGESTANE_GEBRUIKERS", ""))
+TOEGESTANE_CHATS = _lijst(os.environ.get("TOEGESTANE_CHATS", ""))
+STANDAARD_PAGINA = (os.environ.get("STANDAARD_PAGINA") or "Algemeen").strip()
+TIJDZONE = os.environ.get("TIJDZONE", "Europe/Amsterdam")
+REPO = os.environ.get("GITHUB_REPOSITORY", "gebruiker/hobbywiki")
+SITE_URL = os.environ.get("SITE_URL", "").strip()
+
+ROOT = os.environ.get("WIKI_MAP", os.getcwd())
+DOCS = os.path.join(ROOT, "docs")
+STATUS_BESTAND = os.path.join(ROOT, "bot", "status.json")
+MAANDEN = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"]
+
+
+def log(*delen):
+    print(*delen, flush=True)
+
+
+def site_url():
+    if SITE_URL:
+        return SITE_URL.rstrip("/") + "/"
+    eigenaar, _, repo = REPO.partition("/")
+    eigenaar = eigenaar.lower()
+    if repo.lower() == f"{eigenaar}.github.io":
+        return f"https://{eigenaar}.github.io/"
+    return f"https://{eigenaar}.github.io/{repo}/"
+
+
+# --------------------------------------------------------------------------
+# Hulpfuncties
+# --------------------------------------------------------------------------
+
+def nu_lokaal():
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo(TIJDZONE))
+    except Exception:  # noodoplossing: Nederlandse zomertijd
+        utc = datetime.now(timezone.utc)
+
+        def laatste_zondag(maand):
+            d = datetime(utc.year, maand, 31, 1, tzinfo=timezone.utc)
+            return d - timedelta(days=(d.weekday() + 1) % 7)
+
+        uren = 2 if laatste_zondag(3) <= utc < laatste_zondag(10) else 1
+        return utc.astimezone(timezone(timedelta(hours=uren)))
+
+
+def tijd_van(msg):
+    """Tijdstip waarop het bericht verstuurd is (niet wanneer de bot het verwerkt)."""
+    lokaal = nu_lokaal()
+    if msg.get("date"):
+        return datetime.fromtimestamp(msg["date"], timezone.utc).astimezone(lokaal.tzinfo)
+    return lokaal
+
+
+def datum_tekst(dt):
+    return f"{dt.day} {MAANDEN[dt.month - 1]} {dt.year}, {dt:%H:%M}"
+
+
+def _ascii_slug(tekst):
+    tekst = unicodedata.normalize("NFKD", tekst).encode("ascii", "ignore").decode("ascii").lower()
+    return re.sub(r"[^a-z0-9]+", "-", tekst).strip("-")
+
+
+def standaard_slug():
+    return _ascii_slug(STANDAARD_PAGINA) or "algemeen"
+
+
+def maak_slug(tekst):
+    s = _ascii_slug(tekst)
+    return s if s and s != "index" else standaard_slug()
+
+
+def maak_titel(tag):
+    t = re.sub(r"[_\-]+", " ", tag).strip(" :;,.!?")
+    return (t[:1].upper() + t[1:]) if t else STANDAARD_PAGINA
+
+
+HASHTAG = re.compile(r"^\s*#([^\s#]+)\s*(.*)$", re.DOTALL)
+
+
+def splits_hashtag(tekst):
+    m = HASHTAG.match(tekst or "")
+    if not m:
+        return None, (tekst or "").strip()
+    return m.group(1), m.group(2).strip()
+
+
+def escape_naam(naam):
+    return re.sub(r"([\\*_`\[\]<>#])", r"\\\1", naam or "Iemand")
+
+
+def maak_blok(naam, wanneer, tekst, afbeelding=None):
+    delen = [f"\n\n---\n\n**{escape_naam(naam)}** · {wanneer}\n"]
+    if afbeelding:
+        delen.append(f"\n![foto]({afbeelding}){{ loading=lazy }}\n")
+    if tekst:
+        delen.append(f"\n{tekst}\n")
+    return "".join(delen)
+
+
+def sleutel(gebruiker):
+    """Telegram-ID niet leesbaar opslaan in de (openbare) repository."""
+    return hashlib.sha256(f"hobbywiki-{gebruiker}".encode()).hexdigest()[:16]
+
+
+def lees_tekst(pad):
+    try:
+        with open(pad, encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def schrijf_tekst(pad, tekst):
+    os.makedirs(os.path.dirname(pad), exist_ok=True)
+    with open(pad, "w", encoding="utf-8") as f:
+        f.write(tekst)
+
+
+# --------------------------------------------------------------------------
+# Telegram
+# --------------------------------------------------------------------------
+
+class TelegramFout(Exception):
+    pass
+
+
+def http(methode, url, data=None, timeout=60, ruw=False):
+    body, headers = None, {}
+    if data is not None:
+        body = json.dumps(data).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=body, method=methode, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            inhoud = r.read()
+            return r.status, (inhoud if ruw else (json.loads(inhoud) if inhoud else None))
+    except urllib.error.HTTPError as e:
+        inhoud = e.read()
+        try:
+            return e.code, json.loads(inhoud)
+        except Exception:
+            return e.code, inhoud.decode("utf-8", "replace")
+
+
+def tg(methode, **params):
+    status, res = http("POST", f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/{methode}", data=params)
+    if status != 200 or not isinstance(res, dict) or not res.get("ok"):
+        raise TelegramFout(f"{methode}: {status} {res}")
+    return res["result"]
+
+
+def tg_download(file_id):
+    info = tg("getFile", file_id=file_id)
+    status, inhoud = http("GET", f"https://api.telegram.org/file/bot{TELEGRAM_TOKEN}/{info['file_path']}",
+                          timeout=120, ruw=True)
+    if status != 200:
+        raise TelegramFout(f"Download mislukt: {status}")
+    return inhoud, (os.path.splitext(info["file_path"])[1].lower() or ".jpg")
+
+
+def antwoord(msg, tekst):
+    try:
+        tg("sendMessage", chat_id=msg["chat"]["id"], text=tekst,
+           reply_to_message_id=msg["message_id"], disable_web_page_preview=True,
+           allow_sending_without_reply=True)
+    except Exception as e:
+        log("Kon geen antwoord sturen:", e)
+
+
+def bevestig(msg, tekst):
+    if msg["chat"]["type"] != "private":
+        try:
+            tg("setMessageReaction", chat_id=msg["chat"]["id"], message_id=msg["message_id"],
+               reaction=[{"type": "emoji", "emoji": "👍"}])
+            return
+        except Exception:
+            pass
+    antwoord(msg, tekst)
+
+
+# --------------------------------------------------------------------------
+# Status
+# --------------------------------------------------------------------------
+
+def laad_status():
+    try:
+        with open(STATUS_BESTAND, encoding="utf-8") as f:
+            s = json.load(f)
+    except Exception:
+        s = {}
+    s.setdefault("offset", 0)
+    s.setdefault("onderwerp", {})
+    s.setdefault("laatste", {})
+    return s
+
+
+def bewaar_status(s):
+    schrijf_tekst(STATUS_BESTAND, json.dumps(s, ensure_ascii=False, indent=1) + "\n")
+
+
+# --------------------------------------------------------------------------
+# Berichten verwerken
+# --------------------------------------------------------------------------
+
+HELP = """📒 Hobbywiki-bot
+
+Zo voeg je iets toe:
+• #onderwerp + je tekst → komt op de pagina 'Onderwerp'
+   Voorbeeld: #modelbouw Nieuwe lijm werkt goed op hout
+• Zonder # → op de pagina die jij het laatst gebruikte
+• Foto's: stuur een foto, eventueel met #onderwerp in het bijschrift
+• Alleen #onderwerp sturen = naar die pagina wisselen
+• Meerdere woorden: #3d_printen
+
+Opdrachten:
+/pagina – op welke pagina je nu schrijft
+/paginas – alle pagina's
+/link – adres van de wiki
+/ongedaan – je laatste toevoeging weghalen
+/id – je Telegram-ID tonen
+
+ℹ️ De bot kijkt elke paar minuten. Een antwoord of 👍 kan dus even duren."""
+
+
+def is_toegestaan(msg):
+    gebruiker = (msg.get("from") or {}).get("id")
+    return gebruiker in TOEGESTANE_GEBRUIKERS or msg["chat"]["id"] in TOEGESTANE_CHATS
+
+
+def id_tekst(msg):
+    t = f"Jouw Telegram-ID: {(msg.get('from') or {}).get('id')}"
+    if msg["chat"]["type"] != "private":
+        t += f"\nID van deze groep: {msg['chat']['id']}"
+    return t
+
+
+def pagina_url(slug):
+    return site_url() + f"{slug}/"
+
+
+def huidige_pagina(status, gebruiker):
+    p = status["onderwerp"].get(sleutel(gebruiker))
+    return (p["slug"], p["titel"]) if p else (standaard_slug(), STANDAARD_PAGINA)
+
+
+def pagina_titel(slug):
+    eerste = (lees_tekst(os.path.join(DOCS, f"{slug}.md")) or "").split("\n", 1)[0]
+    return eerste[2:].strip() if eerste.startswith("# ") else maak_titel(slug)
+
+
+def verwerk(status, update):
+    """Verwerkt één Telegram-update. Geeft True terug als de wiki-inhoud veranderd is."""
+    msg = update.get("message")
+    if not msg or "chat" not in msg:
+        return False
+    privé = msg["chat"]["type"] == "private"
+    gebruiker = (msg.get("from") or {}).get("id")
+    tekst = msg.get("text")
+    commando = tekst.split()[0].split("@")[0].lower() if tekst and tekst.startswith("/") else None
+
+    if commando == "/id":
+        antwoord(msg, id_tekst(msg))
+        return False
+
+    if not is_toegestaan(msg):
+        if privé or commando:
+            antwoord(msg, "⛔ Je hebt (nog) geen toegang tot deze wiki.\n\n" + id_tekst(msg) +
+                     "\n\nVraag de beheerder om dit ID toe te voegen.")
+        return False
+
+    # ---- Opdrachten -------------------------------------------------------
+    if commando in ("/start", "/help", "/hulp"):
+        antwoord(msg, HELP)
+        return False
+    if commando == "/link":
+        antwoord(msg, f"🌐 {site_url()}")
+        return False
+    if commando == "/pagina":
+        slug, titel = huidige_pagina(status, gebruiker)
+        antwoord(msg, f"Je schrijft nu op: {titel}\n{pagina_url(slug)}")
+        return False
+    if commando == "/paginas":
+        namen = sorted(n[:-3] for n in (os.listdir(DOCS) if os.path.isdir(DOCS) else [])
+                       if n.endswith(".md") and n != "index.md")
+        if not namen:
+            antwoord(msg, "Er zijn nog geen pagina's. Begin met bijvoorbeeld: #modelbouw Eerste notitie")
+        else:
+            antwoord(msg, "📚 Pagina's:\n" + "\n".join(f"• {pagina_titel(n)} – {pagina_url(n)}" for n in namen))
+        return False
+    if commando == "/ongedaan":
+        laatste = status["laatste"].pop(sleutel(gebruiker), None)
+        pad = os.path.join(ROOT, laatste["pad"]) if laatste else None
+        oud = lees_tekst(pad) if pad else None
+        if not laatste or oud is None or laatste["blok"] not in oud:
+            antwoord(msg, "Ik kon je laatste toevoeging niet (meer) vinden.")
+            return False
+        i = oud.rfind(laatste["blok"])
+        schrijf_tekst(pad, oud[:i] + oud[i + len(laatste["blok"]):])
+        if laatste.get("afbeelding"):
+            try:
+                os.remove(os.path.join(ROOT, laatste["afbeelding"]))
+            except FileNotFoundError:
+                pass
+        antwoord(msg, "↩️ Je laatste toevoeging is weggehaald.")
+        return True
+    if commando:
+        antwoord(msg, "Die opdracht ken ik niet. Typ /help voor uitleg.")
+        return False
+
+    # ---- Inhoud -----------------------------------------------------------
+    ruwe_tekst = msg.get("text") or msg.get("caption") or ""
+    tag, inhoud = splits_hashtag(ruwe_tekst)
+
+    foto_id = None
+    if msg.get("photo"):
+        foto_id = max(msg["photo"], key=lambda p: p.get("file_size", 0) or p.get("width", 0))["file_id"]
+    elif (msg.get("document") or {}).get("mime_type", "").startswith("image/"):
+        foto_id = msg["document"]["file_id"]
+
+    if not ruwe_tekst and not foto_id:
+        if privé:
+            antwoord(msg, "Ik kan alleen tekst en foto's opslaan.")
+        return False
+
+    if tag:
+        slug, titel = maak_slug(tag), maak_titel(tag)
+        status["onderwerp"][sleutel(gebruiker)] = {"slug": slug, "titel": titel}
+    else:
+        slug, titel = huidige_pagina(status, gebruiker)
+
+    if tag and not inhoud and not foto_id:
+        antwoord(msg, f"📄 Je volgende berichten gaan naar: {titel}")
+        return False
+
+    wanneer = tijd_van(msg)
+    afbeelding_rel = afbeelding_repo = None
+    if foto_id:
+        data, ext = tg_download(foto_id)
+        if ext not in (".jpg", ".jpeg", ".png", ".gif", ".webp"):
+            ext = ".jpg"
+        afbeelding_rel = f"afbeeldingen/{slug}/{wanneer:%Y%m%d-%H%M%S}-{msg['message_id']}{ext}"
+        afbeelding_repo = f"docs/{afbeelding_rel}"
+        os.makedirs(os.path.dirname(os.path.join(ROOT, afbeelding_repo)), exist_ok=True)
+        with open(os.path.join(ROOT, afbeelding_repo), "wb") as f:
+            f.write(data)
+
+    afzender = (msg.get("from") or {}).get("first_name") or "Iemand"
+    blok = maak_blok(afzender, datum_tekst(wanneer), inhoud, afbeelding_rel)
+    pad_repo = f"docs/{slug}.md"
+    pad = os.path.join(ROOT, pad_repo)
+    oud = lees_tekst(pad)
+    if oud is None:
+        oud = f"# {titel}\n"
+    schrijf_tekst(pad, oud.rstrip("\n") + "\n" + blok)
+
+    status["laatste"][sleutel(gebruiker)] = {"pad": pad_repo, "blok": blok, "afbeelding": afbeelding_repo}
+    log(f"Opgeslagen: {afzender} → {pad_repo}" + (" (met foto)" if foto_id else ""))
+    bevestig(msg, f"✅ Opgeslagen op '{titel}'. Staat over een paar minuten online:\n{pagina_url(slug)}")
+    return True
+
+
+# --------------------------------------------------------------------------
+# Eén ronde
+# --------------------------------------------------------------------------
+
+def zet_output(naam, waarde):
+    bestand = os.environ.get("GITHUB_OUTPUT")
+    if bestand:
+        with open(bestand, "a", encoding="utf-8") as f:
+            f.write(f"{naam}={waarde}\n")
+    log(f"{naam}={waarde}")
+
+
+def main():
+    if not TELEGRAM_TOKEN:
+        log("FOUT: het secret TELEGRAM_TOKEN ontbreekt. Zie stap 3 van de README.")
+        sys.exit(1)
+    if not TOEGESTANE_CHATS and not TOEGESTANE_GEBRUIKERS:
+        log("Let op: er is nog niemand toegestaan. Stuur /id naar de bot (zie stap 5 van de README).")
+
+    status = laad_status()
+    try:
+        updates = tg("getUpdates", offset=status["offset"], timeout=0, allowed_updates=["message"])
+    except TelegramFout as e:
+        log("FOUT: Telegram weigert. Klopt het TELEGRAM_TOKEN?", e)
+        sys.exit(1)
+
+    log(f"{len(updates)} nieuwe bericht(en).")
+    inhoud_gewijzigd = False
+    for update in updates:
+        try:
+            inhoud_gewijzigd |= bool(verwerk(status, update))
+        except Exception as e:
+            log("FOUT bij verwerken:", repr(e))
+            msg = update.get("message")
+            if msg:
+                antwoord(msg, "❌ Dit is niet opgeslagen, er ging iets mis. Probeer het nog eens.")
+        status["offset"] = update["update_id"] + 1
+
+    if updates:
+        bewaar_status(status)
+    zet_output("opslaan", "ja" if updates else "nee")
+    zet_output("publiceren", "ja" if inhoud_gewijzigd else "nee")
+
+
+if __name__ == "__main__":
+    main()
