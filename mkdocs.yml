@@ -6,6 +6,9 @@ theme:
   language: nl
   custom_dir: overrides
   features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.indexes
     - navigation.top
     - search.suggest
     - search.highlight
@@ -35,11 +38,6 @@ markdown_extensions:
   - pymdownx.magiclink
   - pymdownx.tasklist:
       custom_checkbox: true
-features:
-  - navigation.tabs
-  - navigation.sections
-  - navigation.indexes
-  - navigation.top
 extra:
   # Zet op true om zoekmachines (Google e.d.) te vragen de wiki niet op te nemen.
   noindex: true
