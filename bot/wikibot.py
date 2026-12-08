@@ -146,11 +146,26 @@ def alle_paginas():
 
 
 def zoek_pagina(naam):
-    """Bestaande pagina met deze naam, in welke map dan ook (of None)."""
+    """Bestaande pagina met deze naam, in welke map dan ook (of None).
+    Een map met die naam (bv. documentatie/dg-1000/) telt ook: dan is het de index.md daarvan."""
     for pad in alle_paginas():
         if pad.rsplit("/", 1)[-1] == naam:
             return pad
+    for map_, submappen, _ in os.walk(DOCS):
+        submappen[:] = sorted(m for m in submappen if m != "afbeeldingen" and not m.startswith("."))
+        rel = os.path.relpath(map_, DOCS).replace(os.sep, "/")
+        if rel != "." and rel.rsplit("/", 1)[-1] == naam:
+            return naar_map_index(rel)
     return None
+
+
+def naar_map_index(slug):
+    """Is 'slug' een map in plaats van een pagina (bv. documentatie/dg-1000 met daaronder
+    romp- en vleugelpagina's)? Dan gaat het naar de index.md van die map. Zo ontstaat er geen
+    losse dg-1000.md naast de map dg-1000/, die dezelfde URL zou krijgen."""
+    if not os.path.exists(os.path.join(DOCS, f"{slug}.md")) and os.path.isdir(os.path.join(DOCS, slug)):
+        return f"{slug}/index"
+    return slug
 
 
 def maak_titel(tag):
@@ -373,12 +388,20 @@ def id_tekst(msg):
 
 
 def pagina_url(slug):
-    return site_url() + f"{slug}/"
+    if slug == "index" or slug.endswith("/index"):
+        slug = slug[:-len("index")].rstrip("/")
+    return site_url() + (f"{slug}/" if slug else "")
 
 
 def huidige_pagina(status, gebruiker):
     p = status["onderwerp"].get(sleutel(gebruiker))
-    return (p["slug"], p["titel"]) if p else (standaard_slug(), STANDAARD_PAGINA)
+    if not p:
+        return standaard_slug(), STANDAARD_PAGINA
+    slug = naar_map_index(p["slug"])
+    if slug != p["slug"]:
+        # De pagina is intussen een map geworden: onthoud voortaan de index.
+        p = status["onderwerp"][sleutel(gebruiker)] = {"slug": slug, "titel": pagina_titel(slug)}
+    return p["slug"], p["titel"]
 
 
 def pagina_titel(slug):
@@ -483,7 +506,7 @@ def verwerk(status, update):
 
     if tag:
         if "/" in tag:
-            slug = maak_pad(tag)
+            slug = naar_map_index(maak_pad(tag))
         else:
             slug = zoek_pagina(maak_slug(tag)) or maak_slug(tag)
         titel = pagina_titel(slug) if os.path.exists(os.path.join(DOCS, f"{slug}.md")) else maak_titel(tag)
