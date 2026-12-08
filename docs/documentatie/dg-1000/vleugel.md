@@ -2,13 +2,13 @@
 
 Werkwijze voor het bouwen van de DG-1000-vleugel. Deze pagina is een opzet: vul de secties aan met materialen, stappen en ervaringen.
 
-Zie ook: [Romp](romp-bouwen.md)
+Zie ook: [Romp](romp.md)
 
 ---
 
 ### Overzicht
 
-![3D-model van een DG-1000-vleugelhelft](../../afbeeldingen/documentatie/dg-1000/vleugel-bouwen/vleugelhelft-3d.png)
+![3D-model van een DG-1000-vleugelhelft](../../afbeeldingen/documentatie/dg-1000/vleugel/vleugelhelft-3d.png)
 
 *3D-model van een vleugelhelft.* Te zien zijn de houten wortelrib bij de aanzet met de uitstekende vleugelpen, de oranje/gele strook langs de achterrand over de hele spanwijdte, en de grijze winglet aan de tip.
 
