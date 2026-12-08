@@ -1,15 +1,8 @@
-# DG-1000
-
-
----
-
-**Michel** · 8 dec 2026, 13:10
-
-## DG-1000 – romp bouwen
+# Romp bouwen
 
 Werkwijze voor het lamineren van de DG-1000-romp in een gesloten tweedelige mal. 
 
-Zie ook: [DG-1000 – vleugel bouwen](dg-1000-vleugel-bouwen.md)
+Zie ook: [Vleugel bouwen](vleugel-bouwen.md)
 
 ---
 
@@ -101,3 +94,7 @@ Als alternatief kun je twee gedrenkte naadbanden met ca. 10 mm verzet op elkaar 
 
 - Voor een prototype kun je alle lagen met alleen HP56L lamineren. Het gewichtsvoordeel van E111L heb je dan niet.
 - De werkwijze is nog in ontwikkeling. Vul deze pagina aan met nieuwe ervaringen.
+
+---
+
+*Toegevoegd door Michel · 8 dec 2026, 13:10*
