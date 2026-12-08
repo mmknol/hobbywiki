@@ -35,7 +35,11 @@ markdown_extensions:
   - pymdownx.magiclink
   - pymdownx.tasklist:
       custom_checkbox: true
-
+features:
+  - navigation.tabs
+  - navigation.sections
+  - navigation.indexes
+  - navigation.top
 extra:
   # Zet op true om zoekmachines (Google e.d.) te vragen de wiki niet op te nemen.
   noindex: true
